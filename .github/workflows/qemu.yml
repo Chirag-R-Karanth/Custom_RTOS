@@ -1,0 +1,21 @@
+name: Cortex-M4 regression
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi qemu-system-arm make
+      - run: make check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: serial-logs
+          path: build/*.log

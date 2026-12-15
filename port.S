@@ -2,7 +2,8 @@
 .thumb
 .section .vectors,"a"
 .word _stack, reset
-.rept 9
+.word fault, HardFault_Handler
+.rept 7
 .word fault
 .endr
 .word SVC_Handler, fault, 0, PendSV_Handler, tick
@@ -46,3 +47,11 @@ PendSV_Handler:
     msr psp, r0
     cpsie i
     bx lr
+
+.thumb_func
+HardFault_Handler:
+    tst lr, #4
+    ite eq
+    mrseq r0, msp
+    mrsne r0, psp
+    b diagnose

@@ -29,3 +29,4 @@ void signal_events(Events *e, uint32_t bits);
 uint32_t wait_any(Events *e, uint32_t mask);
 void arm_timer(Timer *timer, Events *e, uint32_t bits, uint32_t after, uint32_t period);
 void cancel_timer(Timer *timer);
+void print(const char *s);
