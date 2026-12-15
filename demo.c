@@ -4,7 +4,7 @@
 #define LED REG(0x40020c18)
 #define UART REG(0x40004400)
 
-static void print(const char *s) {
+void print(const char *s) {
     while (*s) {
         while (!(UART & 0x80)) {}
         REG(0x40004404) = *s++;
@@ -16,6 +16,30 @@ _Noreturn void fault(void) {
     LED = 1u << 14;
     print("FAIL\r\n");
     for (;;) {}
+}
+
+static void hex(uint32_t n) {
+    char out[9];
+    for (unsigned i = 8; i; n >>= 4)
+        out[--i] = "0123456789ABCDEF"[n & 15];
+    out[8] = 0;
+    print(out);
+}
+
+_Noreturn void diagnose(uint32_t *frame) {
+    print("HardFault CFSR=");
+    hex(REG(0xe000ed28));
+    print(" HFSR=");
+    hex(REG(0xe000ed2c));
+    if ((uint32_t)frame >= 0x20000000 && (uint32_t)frame <= 0x2001ffe0
+        && !((uint32_t)frame & 3)) {
+        print(" PC=");
+        hex(frame[6]);
+        print(" LR=");
+        hex(frame[5]);
+    }
+    print("\r\n");
+    fault();
 }
 
 static Mutex resource;
@@ -60,6 +84,9 @@ static void check_ipc(void) {
 }
 
 static void high(void) {
+#ifdef TEST_FAULT
+    __asm volatile("udf #0");
+#endif
     origin = now();
     delay(10);
     if (stage != 1) fault();

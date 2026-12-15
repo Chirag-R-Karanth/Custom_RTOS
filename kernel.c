@@ -35,6 +35,7 @@ Task *create(void (*entry)(void), unsigned priority) {
     if (i == count) ++count;
     Task *t = &tasks[i];
     for (unsigned j = 0; j < sizeof *t; ++j) ((unsigned char *)t)[j] = 0;
+    for (unsigned j = 0; j < 256; ++j) stacks[i][j] = 0xa5a5a5a5;
     uint32_t *frame = stacks[i] + 256 - 16;
     for (unsigned j = 0; j < 16; ++j) frame[j] = 0;
     frame[15] = 1u << 24;
@@ -48,6 +49,17 @@ Task *create(void (*entry)(void), unsigned priority) {
 
 /* Scan from the successor so equal priorities rotate. */
 void schedule(void) {
+    if (current) {
+        uint32_t *bottom = stacks[current - tasks];
+#ifdef TEST_CANARY
+        *bottom = 0;
+#endif
+        if (*bottom != 0xa5a5a5a5 || (uint32_t)current->sp < (uint32_t)(bottom + 1)
+            || (uint32_t)current->sp > (uint32_t)(bottom + 240)) {
+            print("STACK overflow\r\n");
+            fault();
+        }
+    }
     unsigned i = current ? (unsigned)(current - tasks) + 1 : 0;
     Task *best = 0;
     for (unsigned n = 0; n < count; ++n) {
