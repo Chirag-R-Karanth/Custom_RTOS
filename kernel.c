@@ -6,7 +6,8 @@ struct task {
     uint32_t *sp;
     unsigned base, priority;
     uint32_t wake;
-    int sleeping;
+    int sleeping, suspended, dead;
+    void *blocked;
     Mutex *waiting, *held;
 };
 
@@ -24,15 +25,25 @@ static void dispatch(void) {
     __asm volatile("dsb; isb" ::: "memory");
 }
 
-void create(void (*entry)(void), unsigned priority) {
-    if (current || !entry || count == LIMIT) fault();
-    Task *t = &tasks[count];
-    uint32_t *frame = stacks[count++] + 256 - 16;
+static Timer *timers[4];
+
+Task *create(void (*entry)(void), unsigned priority) {
+    enter();
+    unsigned i = 0;
+    while (i < count && !tasks[i].dead) ++i;
+    if (!entry || i == LIMIT || (current && !priority)) fault();
+    if (i == count) ++count;
+    Task *t = &tasks[i];
+    for (unsigned j = 0; j < sizeof *t; ++j) ((unsigned char *)t)[j] = 0;
+    uint32_t *frame = stacks[i] + 256 - 16;
+    for (unsigned j = 0; j < 16; ++j) frame[j] = 0;
     frame[15] = 1u << 24;
     frame[14] = (uint32_t)entry & ~1u;
-    frame[13] = (uint32_t)fault;
+    frame[13] = (uint32_t)task_exit;
     t->sp = frame;
     t->base = t->priority = priority;
+    if (current) dispatch(); else leave();
+    return t;
 }
 
 /* Scan from the successor so equal priorities rotate. */
@@ -42,7 +53,7 @@ void schedule(void) {
     for (unsigned n = 0; n < count; ++n) {
         if (i == count) i = 0;
         Task *t = &tasks[i++];
-        if (!t->waiting && !t->sleeping && (!best || t->priority > best->priority))
+        if (!t->dead && !t->suspended && !t->blocked && !t->waiting && !t->sleeping && (!best || t->priority > best->priority))
             best = t;
     }
     if (!best) fault();
@@ -51,8 +62,21 @@ void schedule(void) {
 
 uint32_t now(void) { return ticks; }
 
+static void wake_all(void *object) {
+    for (unsigned i = 0; i < count; ++i)
+        if (tasks[i].blocked == object) tasks[i].blocked = 0;
+}
+
 void tick(void) {
     ++ticks;
+    for (unsigned i = 0; i < 4; ++i) {
+        Timer *t = timers[i];
+        if (!t || t->due != ticks) continue;
+        t->target->bits |= t->bits;
+        wake_all(t->target);
+        if (t->period) t->due += t->period;
+        else timers[i] = 0;
+    }
     for (unsigned i = 0; i < count; ++i)
         if (tasks[i].sleeping && tasks[i].wake == ticks)
             tasks[i].sleeping = 0;
@@ -111,4 +135,107 @@ _Noreturn void start(void) {
     REG(0xe000e014) = 16000 - 1;
     REG(0xe000e018) = 0;
     launch();
+}
+
+void suspend(Task *t) {
+    enter();
+    if (!t || t->dead || t->held || t->waiting || !t->base) fault();
+    t->suspended = 1;
+    dispatch();
+}
+
+void resume(Task *t) {
+    enter();
+    if (!t || t->dead) fault();
+    t->suspended = 0;
+    dispatch();
+}
+
+_Noreturn void task_exit(void) {
+    enter();
+    if (current->held || !current->base) fault();
+    current->dead = 1;
+    dispatch();
+    for (;;) {}
+}
+
+/* Recheck the condition after wakeup, under the same interrupt mask. */
+static void block(void *object) {
+    current->blocked = object;
+    dispatch();
+    enter();
+}
+
+void take(Semaphore *s) {
+    enter();
+    while (!s->count) block(s);
+    --s->count;
+    leave();
+}
+
+int give(Semaphore *s) {
+    enter();
+    if (s->count >= s->limit) {
+        leave();
+        return 0;
+    }
+    ++s->count;
+    wake_all(s);
+    dispatch();
+    return 1;
+}
+
+void send(Queue *q, uint32_t value) {
+    enter();
+    while (q->used == 8) block(q);
+    q->data[(q->head + q->used++) % 8] = value;
+    wake_all(q);
+    dispatch();
+}
+
+uint32_t receive(Queue *q) {
+    enter();
+    while (!q->used) block(q);
+    uint32_t value = q->data[q->head];
+    q->head = (q->head + 1) % 8;
+    --q->used;
+    wake_all(q);
+    dispatch();
+    return value;
+}
+
+void signal_events(Events *e, uint32_t bits) {
+    enter();
+    e->bits |= bits;
+    wake_all(e);
+    dispatch();
+}
+
+uint32_t wait_any(Events *e, uint32_t mask) {
+    enter();
+    while (!(e->bits & mask)) block(e);
+    uint32_t value = e->bits & mask;
+    e->bits &= ~value;
+    leave();
+    return value;
+}
+
+void arm_timer(Timer *timer, Events *e, uint32_t bits, uint32_t after, uint32_t period) {
+    enter();
+    unsigned slot = 4;
+    for (unsigned i = 0; i < 4; ++i) {
+        if (timers[i] == timer) { slot = i; break; }
+        if (!timers[i]) slot = i;
+    }
+    if (!timer || !after || !bits || !e || slot == 4) fault();
+    *timer = (Timer){e, bits, ticks + after, period};
+    timers[slot] = timer;
+    leave();
+}
+
+void cancel_timer(Timer *timer) {
+    enter();
+    for (unsigned i = 0; i < 4; ++i)
+        if (timers[i] == timer) timers[i] = 0;
+    leave();
 }

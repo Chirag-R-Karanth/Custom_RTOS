@@ -43,7 +43,11 @@ The drawing shows connections schematically. Follow the printed pin names on the
 
 ## Kernel limits
 
-- Up to five application tasks plus idle, each with a static 1 KiB stack. Create tasks before start, use positive priorities and never return from a task.
+- Up to five application tasks plus idle, each with a static 1 KiB stack. Use positive priorities. Tasks can be created at runtime. Returning or calling `task_exit()` deletes the caller. Discard its handle on exit because slots are reused.
 - Highest ready priority wins. Equal priorities rotate at each scheduling decision. Delay zero yields. Mutex waiters of equal priority use creation order.
 - Call delay, lock and unlock only from tasks with interrupts enabled. Zero-initialize mutexes. Nested locks and non-owner releases trigger fault. Avoid sleeping while holding a mutex.
 - Integer contexts only, soft-float build, no stack guards or external interrupt handlers. The linker uses 1 MiB flash and 128 KiB contiguous SRAM and leaves CCM unused.
+
+### IPC and lifecycle
+
+See [kernel.h](kernel.h) and [demo.c](demo.c). Zero-initialize queues (eight 32-bit words), event groups and timers. Initialize semaphores with an initial count and limit (one for binary). Sends block on full, receives and takes block on empty. Event waits consume matching bits. Four timer slots signal event bits after a positive tick delay, with period zero for one-shot operation. Keep objects alive until users finish and timers stop. Suspend and resume preserve sleep and IPC waits. Mutex owners and waiters cannot be suspended. Use APIs from threads only. Capacity violations during task or timer creation trap.

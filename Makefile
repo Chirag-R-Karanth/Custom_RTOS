@@ -13,7 +13,8 @@ run: $(ELF)
 test: $(ELF)
 	@timeout 2s $(QEMU) >build/serial.log || test $$? = 124
 	cat build/serial.log
-	grep -q '^PASS ' build/serial.log
+	grep -q '^PASS IPC' build/serial.log
+	grep -q '^PASS preemption' build/serial.log
 	! grep -q FAIL build/serial.log
 
 flash: $(ELF)

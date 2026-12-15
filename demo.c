@@ -22,6 +22,43 @@ static Mutex resource;
 static volatile unsigned stage, peer_started;
 static uint32_t origin;
 
+static Events events;
+static Queue queue;
+static Timer timer;
+static Semaphore gate = {0, 1};
+
+static void producer(void) {
+    take(&gate);
+    for (unsigned i = 0; i < 20; ++i) send(&queue, i);
+    signal_events(&events, 1);
+}
+
+static void check_ipc(void) {
+    Semaphore slots = {0, 2};
+    if (!give(&slots) || !give(&slots) || give(&slots)) fault();
+    take(&slots);
+    take(&slots);
+    for (unsigned n = 0; n < 2; ++n) {
+        Task *worker = create(producer, 2);
+        suspend(worker);
+        delay(2);
+        resume(worker);
+        delay(2);
+        if (!give(&gate)) fault();
+        for (unsigned i = 0; i < 20; ++i)
+            if (receive(&queue) != i) fault();
+        wait_any(&events, 1);
+        delay(2);
+    }
+    arm_timer(&timer, &events, 2, 3, 3);
+    wait_any(&events, 2);
+    wait_any(&events, 2);
+    cancel_timer(&timer);
+    arm_timer(&timer, &events, 4, 6, 0);
+    if (wait_any(&events, 6) != 4) fault();
+    print("PASS IPC, timers, task reuse\r\n");
+}
+
 static void high(void) {
     origin = now();
     delay(10);
@@ -33,6 +70,7 @@ static void high(void) {
     unlock(&resource);
     delay(100);
     if (stage != 6) fault();
+    check_ipc();
     LED = 1u << 12;
     print("PASS preemption, inheritance, handoff, round robin\r\n");
     for (;;) delay(1000);
