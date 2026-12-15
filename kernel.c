@@ -12,7 +12,11 @@ struct task {
 };
 
 static Task tasks[LIMIT];
-static _Alignas(8) uint32_t stacks[LIMIT][256];
+/* Each aligned 32-byte red zone is an MPU no-access region. */
+static _Alignas(32) struct {
+    uint32_t guard[8], words[256];
+} storage[LIMIT];
+#define STACK(i) storage[i].words
 static unsigned count;
 static volatile uint32_t ticks;
 Task *volatile current;
@@ -35,13 +39,15 @@ Task *create(void (*entry)(void), unsigned priority) {
     if (i == count) ++count;
     Task *t = &tasks[i];
     for (unsigned j = 0; j < sizeof *t; ++j) ((unsigned char *)t)[j] = 0;
-    for (unsigned j = 0; j < 256; ++j) stacks[i][j] = 0xa5a5a5a5;
-    uint32_t *frame = stacks[i] + 256 - 16;
-    for (unsigned j = 0; j < 16; ++j) frame[j] = 0;
+    for (unsigned j = 0; j < 256; ++j) STACK(i)[j] = 0xa5a5a5a5;
+    uint32_t *frame = STACK(i) + 256 - 17;
+    for (unsigned j = 0; j < 17; ++j) frame[j] = 0;
+    frame[8] = 0xfffffffd;
+    ++frame;
     frame[15] = 1u << 24;
     frame[14] = (uint32_t)entry & ~1u;
     frame[13] = (uint32_t)task_exit;
-    t->sp = frame;
+    t->sp = frame - 1;
     t->base = t->priority = priority;
     if (current) dispatch(); else leave();
     return t;
@@ -50,12 +56,12 @@ Task *create(void (*entry)(void), unsigned priority) {
 /* Scan from the successor so equal priorities rotate. */
 void schedule(void) {
     if (current) {
-        uint32_t *bottom = stacks[current - tasks];
+        uint32_t *bottom = STACK(current - tasks);
 #ifdef TEST_CANARY
         *bottom = 0;
 #endif
         if (*bottom != 0xa5a5a5a5 || (uint32_t)current->sp < (uint32_t)(bottom + 1)
-            || (uint32_t)current->sp > (uint32_t)(bottom + 240)) {
+            || (uint32_t)current->sp > (uint32_t)(bottom + 239)) {
             print("STACK overflow\r\n");
             fault();
         }
@@ -92,7 +98,7 @@ static void decimal(unsigned value) {
 static void sample(void) {
     unsigned id = current - tasks;
     unsigned free = 0;
-    while (free < 256 && stacks[id][free] == 0xa5a5a5a5) ++free;
+    while (free < 256 && STACK(id)[free] == 0xa5a5a5a5) ++free;
     print("@");
     decimal(ticks);
     print(",");
@@ -172,6 +178,17 @@ static void idle(void) { for (;;) __asm volatile("wfi"); }
 
 _Noreturn void start(void) {
     extern _Noreturn void launch(void);
+    if (((REG(0xe000ed90) >> 8) & 255) < LIMIT) fault();
+    for (unsigned i = 0; i < LIMIT; ++i) {
+        REG(0xe000ed98) = i;
+        REG(0xe000ed9c) = (uint32_t)storage[i].guard;
+        REG(0xe000eda0) = (1u << 28) | (4u << 1) | 1;
+    }
+    REG(0xe000ed94) = 5; /* privileged default map */
+    __asm volatile("dsb; isb" ::: "memory");
+#ifdef TEST_MPU
+    *(volatile uint32_t *)storage[0].guard = 1;
+#endif
     create(idle, 0);
     schedule();
     REG(0xe000ed20) = 0x80ff0000; /* SysTick above PendSV */

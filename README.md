@@ -2,6 +2,15 @@
 
 A small bare-metal Cortex-M4 kernel in C and Thumb assembly. The same ELF runs on an STM32F4DISCOVERY and in QEMU using the Netduino Plus 2 model (STM32F405). The emulator exercises the CPU, exceptions and serial output. It cannot verify F407VG board wiring, LEDs or real-time performance.
 
+## Engineering reports
+
+| Phase | Report | Branch |
+| --- | --- | --- |
+| 1 | [Kernel and task communication](reports/01-kernel.md) | `phase-1-kernel` |
+| 2 | [Failure detection and regression testing](reports/02-reliability.md) | `phase-2-reliability` |
+| 3 | [Observing priority inversion](reports/03-visualizer.md) | `phase-3-visualizer` |
+| 4 | [Cortex-M4F port and FreeRTOS comparison](reports/04-cortex-m4f.md) | `phase-4-cortex-m4f` |
+
 ## Run in QEMU
 
 ![Build and serial output flow](docs/run.svg)
@@ -39,14 +48,14 @@ The drawing shows connections schematically. Follow the printed pin names on the
 | 30 | Low hands ownership directly to high and returns to priority 1. High releases the mutex and sleeps. Medium runs before low resumes. |
 | 31 onward | Low signals its peer and spins. The peer must get a time slice to complete the test. High wakes around tick 110 and checks the result. |
 
-[port.S](port.S) starts the first task with SVC. Each task uses its own PSP stack. Exception entry saves r0–r3, r12, LR, PC and xPSR. PendSV saves r4–r11, calls [schedule](kernel.c) on MSP and restores the selected context. SysTick uses the reset clock of 16 MHz for a nominal 1 ms tick on hardware.
+[port.S](port.S) starts the first task with SVC. Each task uses its own PSP stack. Exception entry saves r0–r3, r12, LR, PC and xPSR. PendSV saves r4–r11 and EXC_RETURN, conditionally saves s16–s31 for an extended FP frame, calls [schedule](kernel.c) on MSP and restores the selected context. SysTick uses the reset clock of 16 MHz for a nominal 1 ms tick on hardware.
 
 ## Kernel limits
 
 - Up to five application tasks plus idle, each with a static 1 KiB stack. Use positive priorities. Tasks can be created at runtime. Returning or calling `task_exit()` deletes the caller. Discard its handle on exit because slots are reused.
 - Highest ready priority wins. Equal priorities rotate at each scheduling decision. Delay zero yields. Mutex waiters of equal priority use creation order.
 - Call delay, lock and unlock only from tasks with interrupts enabled. Zero-initialize mutexes. Nested locks and non-owner releases trigger fault. Avoid sleeping while holding a mutex.
-- Integer contexts only, soft-float build, stack canaries checked at switches, no external interrupt handlers. The linker uses 1 MiB flash and 128 KiB contiguous SRAM and leaves CCM unused.
+- Cortex-M4F with softfp calling convention, stack canaries checked at switches, no external interrupt handlers. The linker uses 1 MiB flash and 128 KiB contiguous SRAM and leaves CCM unused.
 
 ### IPC and lifecycle
 
@@ -54,8 +63,26 @@ See [kernel.h](kernel.h) and [demo.c](demo.c). Zero-initialize queues (eight 32-
 
 ### Regression tests
 
-Run `make check` for normal operation, injected stack canary corruption and an undefined instruction. See `build/fault.log` for fault status and stacked registers. Decode PC with `arm-none-eabi-addr2line -e build/fault.elf 0xADDRESS`. Canary detection happens after context save and cannot prevent corruption.
+Run `make check` with Python 3 for normal operation, both dashboard modes, MPU guard violation, injected stack canary corruption and an undefined instruction. See `build/fault.log` for fault status and stacked registers. Decode PC with `arm-none-eabi-addr2line -e build/fault.elf 0xADDRESS`. Canary detection happens after context save and cannot prevent corruption.
 
 ### Scheduler dashboard
 
 Run `make dashboard` with Python 3 installed, then open http://127.0.0.1:8070. Choose inheritance on or off and run again. Each run streams the first 60 tick samples over localhost from a fresh QEMU process. High can run and block between samples. CPU shares use tick counts and stack estimates use a fill pattern. The trace builds print from SysTick and are for emulation only. The control build keeps medium busy until tick 50 and disables donation. Run `make traces` for automated checks of both modes.
+
+### Cortex-M4F protection and timing
+
+Each task stack has a separate aligned 32-byte MPU no-access region below it. All tasks remain privileged and share SRAM. This catches writes into the guard but cannot isolate tasks or catch jumps over it. The FP probe checks s16 across a blocking call with different values in competing tasks. The Cortex-M4F handles s0–s15 and FPSCR on extended exception frames.
+
+#### Compare with FreeRTOS
+
+1. Install Git and `picolibc-arm-none-eabi` in addition to the build tools. Run `make bench-test`. This clones FreeRTOS-Kernel V11.1.0 under build, verifies the pinned commit, builds both kernels and checks 1,000 handoffs per image in QEMU. For an ARM toolchain with Newlib already installed, use `make bench-test LIBC_FLAGS=`.
+2. Connect the board and serial terminal as above. From the repository root run the commands below separately. Record the UART output before flashing the next image. Each command overwrites the board application.
+
+```sh
+openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program build/custom.elf verify reset exit"
+openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program build/freertos.elf verify reset exit"
+```
+
+Both builds use two equal-priority tasks, 1 KiB task stacks, a 1 kHz tick, 16 MHz HSI and GCC -Os. The measurement spans the sender's timestamp before yielding through the receiver's timestamp after dispatch, including API overhead and any intervening interrupts. Min, integer mean and max are in DWT cycles. Divide by 16 for microseconds. Reset between trials and compare the same statistic across several runs. Use `make flash` to restore the demo.
+
+QEMU verifies handoffs only. Hardware timing has not been measured. Image sizes from `arm-none-eabi-size` include different static reservations and only the linked benchmark paths.
