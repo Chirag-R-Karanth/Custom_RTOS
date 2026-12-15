@@ -99,12 +99,20 @@ static void high(void) {
     if (stage != 6) fault();
     check_ipc();
     LED = 1u << 12;
+#ifdef NO_PI
+    print("PASS inversion control\r\n");
+#else
     print("PASS preemption, inheritance, handoff, round robin\r\n");
+#endif
     for (;;) delay(1000);
 }
 
 static void medium(void) {
     delay(20);
+#ifdef NO_PI
+    while (now() - origin < 50) {}
+    delay(2);
+#endif
     if (stage != 4) fault();
     stage = 5;
     for (;;) delay(1000);
@@ -117,6 +125,9 @@ static void low(void) {
     if (stage != 2) fault();
     stage = 3;
     unlock(&resource);
+#ifdef NO_PI
+    delay(4);
+#endif
     if (stage != 5) fault();
     peer_started = 1;
     while (stage == 5) {}

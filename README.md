@@ -55,3 +55,7 @@ See [kernel.h](kernel.h) and [demo.c](demo.c). Zero-initialize queues (eight 32-
 ### Regression tests
 
 Run `make check` for normal operation, injected stack canary corruption and an undefined instruction. See `build/fault.log` for fault status and stacked registers. Decode PC with `arm-none-eabi-addr2line -e build/fault.elf 0xADDRESS`. Canary detection happens after context save and cannot prevent corruption.
+
+### Scheduler dashboard
+
+Run `make dashboard` with Python 3 installed, then open http://127.0.0.1:8070. Choose inheritance on or off and run again. Each run streams the first 60 tick samples over localhost from a fresh QEMU process. High can run and block between samples. CPU shares use tick counts and stack estimates use a fill pattern. The trace builds print from SysTick and are for emulation only. The control build keeps medium busy until tick 50 and disables donation. Run `make traces` for automated checks of both modes.
