@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300" viewBox="0 0 900 300">
+<rect width="900" height="300" rx="16" fill="#101d31"/>
+<g font-family="monospace" font-size="18" fill="#edf4ff">
+<text x="32" y="44" fill="#73ddff">01  WSL / Linux</text>
+<text x="32" y="88">$ make test</text>
+<path stroke="#73ddff" stroke-width="2" d="M190 81h60l-9 -7m9 7l-9 7M487 81h60l-9 -7m9 7l-9 7"/>
+<text x="270" y="88">02  build/demo.elf</text>
+<text x="566" y="88">03  QEMU / Cortex-M4</text>
+<rect x="30" y="127" width="840" height="145" rx="8" fill="#07101e"/>
+<text x="52" y="164" fill="#90a9c7">USART2   →   build/serial.log</text>
+<text x="52" y="205">STM32F407VG scheduler</text>
+<text x="52" y="241" fill="#60e8b5">PASS preemption, inheritance, handoff, round robin</text>
+</g></svg>
