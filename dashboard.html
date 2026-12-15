@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>STM32 • Scheduler scope</title>
+<style>
+body{background:#101929;color:#f1f6fc;max-width:960px;margin:7vh auto;padding:0 4%;font:16px system-ui}
+section{background:#1b293e;padding:24px;border-radius:18px;margin:22px 0}
+small,p{color:#b1c6de}small{letter-spacing:2px}button{background:#7be3ce;border:0;border-radius:9px;padding:12px 18px;font-weight:bold;cursor:pointer}
+select{padding:10px;background:#263953;color:white;border-radius:8px}
+.row{display:grid;grid-template-columns:78px 1fr 65px 82px;gap:6px;margin:14px 0;text-align:right;font:14px monospace}
+.track{display:flex;background:#0e192a;height:22px}.track i{width:1.66667%}
+</style>
+<small>STM32F407VG / QEMU</small>
+<h1>Scheduler scope</h1>
+<label>Priority inheritance <select id="mode"><option>on</option><option>off</option></select></label>
+<button id="run">Run firmware</button>
+<section>
+<div class="row"><span>Task</span><span style="text-align:center">Ticks 1 – 60</span><span>CPU</span><span>Stack</span></div>
+<div id="tracks"></div><p id="statusLine" aria-live="polite"></p>
+</section>
+<p>Hover over a tick for effective priority. CPU is the share of samples. Stack shows peak observed bytes out of 1024. A dash means the task wasn't sampled.</p>
+<p>High blocks at tick 10. At tick 25 look for Low running at priority 3 with inheritance on. With it off, Medium runs until tick 50 and delays the handoff.</p>
+<script>
+const names=['High','Medium','Low','Peer','Idle'], colors=['#ea97ef','#ffbe6e','#65dfc2','#8ca9ff','#788ba1']
+const get=id=>document.getElementById(id)
+function start(){
+  const mode=get('mode').value, source=new EventSource('/'+mode)
+  get('run').disabled=get('mode').disabled=true
+  get('statusLine').textContent='Starting QEMU…'
+  get('tracks').innerHTML=names.map(n=>'<div class="row"><span>'+n+'</span><div class="track"></div><span>0%</span><span>–</span></div>').join('')
+  const counts=names.map(()=>0), peak=names.map(()=>0)
+  function stop(text){
+    source.close()
+    get('statusLine').textContent=text
+    get('run').disabled=get('mode').disabled=false
+  }
+  source.onerror=()=>stop('Trace interrupted. Check the server log.')
+  source.onmessage=e=>{
+    if(e.data==='done')return stop('Firmware passed · inheritance '+mode)
+    const [tick,id,bytes,priority]=e.data.split(',').map(Number)
+    counts[id]++
+    peak[id]=Math.max(peak[id],bytes)
+    Array.from(get('tracks').children).forEach((row,i)=>{
+      const cell=document.createElement('i')
+      cell.title='Tick '+tick+' · '+names[id]+' · priority '+priority
+      if(i===id)cell.style.background=colors[i]
+      row.children[1].append(cell)
+      row.children[2].textContent=Math.round(100*counts[i]/tick)+'%'
+      if(peak[i])row.children[3].textContent=peak[i]+' B'
+    })
+  }
+}
+get('run').onclick=start
+start()
+</script>

@@ -79,8 +79,37 @@ static void wake_all(void *object) {
         if (tasks[i].blocked == object) tasks[i].blocked = 0;
 }
 
+#ifdef TRACE
+static void decimal(unsigned value) {
+    char buf[12];
+    char *p = buf + sizeof buf;
+    *--p = 0;
+    do { *--p = '0' + value % 10; } while ((value /= 10));
+    print(p);
+}
+
+/* QEMU diagnostic build only. Never wait on UART in production SysTick. */
+static void sample(void) {
+    unsigned id = current - tasks;
+    unsigned free = 0;
+    while (free < 256 && stacks[id][free] == 0xa5a5a5a5) ++free;
+    print("@");
+    decimal(ticks);
+    print(",");
+    decimal(id);
+    print(",");
+    decimal(1024 - 4 * free);
+    print(",");
+    decimal(current->priority);
+    print("\r\n");
+}
+#endif
+
 void tick(void) {
     ++ticks;
+#ifdef TRACE
+    if (ticks <= 60) sample();
+#endif
     for (unsigned i = 0; i < 4; ++i) {
         Timer *t = timers[i];
         if (!t || t->due != ticks) continue;
@@ -113,8 +142,10 @@ void lock(Mutex *m) {
         return;
     }
     current->waiting = m;
+#ifndef NO_PI
     if (m->owner->priority < current->priority)
         m->owner->priority = current->priority;
+#endif
     dispatch();
 }
 
