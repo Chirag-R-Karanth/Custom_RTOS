@@ -42,6 +42,10 @@ _Noreturn void diagnose(uint32_t *frame) {
     fault();
 }
 
+#ifdef BENCH
+extern void benchmark(void);
+#else
+extern void fp_probe(unsigned);
 static Mutex resource;
 static volatile unsigned stage, peer_started;
 static uint32_t origin;
@@ -97,7 +101,9 @@ static void high(void) {
     unlock(&resource);
     delay(100);
     if (stage != 6) fault();
+    fp_probe(123);
     check_ipc();
+    print("PASS FP context\r\n");
     LED = 1u << 12;
 #ifdef NO_PI
     print("PASS inversion control\r\n");
@@ -109,10 +115,10 @@ static void high(void) {
 
 static void medium(void) {
     delay(20);
-#ifdef NO_PI
-    while (now() - origin < 50) {}
-    delay(2);
-#endif
+    if (stage != 4) {
+        while (now() - origin < 50) {}
+        delay(2);
+    }
     if (stage != 4) fault();
     stage = 5;
     for (;;) delay(1000);
@@ -120,9 +126,13 @@ static void medium(void) {
 
 static void low(void) {
     lock(&resource);
+    fp_probe(789);
     stage = 1;
     while (now() - origin < 30) {} /* no voluntary yield */
     if (stage != 2) fault();
+#ifndef NO_PI
+    if (now() - origin >= 50) fault();
+#endif
     stage = 3;
     unlock(&resource);
 #ifdef NO_PI
@@ -135,16 +145,21 @@ static void low(void) {
 }
 
 static void peer(void) {
+    fp_probe(456);
     while (!peer_started) {}
     stage = 6;
     for (;;) delay(1000);
 }
+
+#endif
 
 void reset(void) {
     extern uint32_t _load, _data, _edata, _bss, _end;
     uint32_t *src = &_load;
     for (uint32_t *p = &_data; p < &_edata;) *p++ = *src++;
     for (uint32_t *p = &_bss; p < &_end;) *p++ = 0;
+    REG(0xe000ed88) |= 0xfu << 20;
+    __asm volatile("dsb; isb" ::: "memory");
     REG(0xe000ed08) = 0x08000000;
     REG(0x40023830) |= 9; /* GPIOA, GPIOD */
     REG(0x40023840) |= 1u << 17;
@@ -155,9 +170,14 @@ void reset(void) {
     REG(0x40004408) = 139; /* HSI 16 MHz, 115200 */
     REG(0x4000440c) = 0x2008;
     print("STM32F407VG scheduler\r\n");
+#ifdef BENCH
+    benchmark();
+    fault();
+#else
     create(high, 3);
     create(medium, 2);
     create(low, 1);
     create(peer, 1);
     start();
+#endif
 }
