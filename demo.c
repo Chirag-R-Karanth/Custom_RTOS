@@ -84,6 +84,14 @@ static void check_ipc(void) {
     cancel_timer(&timer);
     arm_timer(&timer, &events, 4, 6, 0);
     if (wait_any(&events, 6) != 4) fault();
+    if (wait_any_for(&events, 1, 0)) fault();
+    arm_timer(&timer, &events, 2, 2, 0);
+    uint32_t before = now();
+    if (wait_any_for(&events, 1, 5) || now() - before != 5) fault();
+    if (wait_any_for(&events, 2, 0) != 2) fault();
+    arm_timer(&timer, &events, 1, 2, 0);
+    if (wait_any_for(&events, 1, 5) != 1 || wait_any_for(&events, 1, 0)) fault();
+    print("PASS timed events\r\n");
     print("PASS IPC, timers, task reuse\r\n");
 }
 

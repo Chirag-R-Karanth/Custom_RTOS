@@ -15,6 +15,7 @@ test: $(ELF)
 	cat build/serial.log
 	grep -q '^PASS FP' build/serial.log
 	grep -q '^PASS IPC' build/serial.log
+	grep -q '^PASS timed events' build/serial.log
 	grep -q '^PASS preemption' build/serial.log
 	! grep -q FAIL build/serial.log
 

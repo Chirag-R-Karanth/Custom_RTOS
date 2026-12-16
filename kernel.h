@@ -27,6 +27,8 @@ void send(Queue *q, uint32_t value);
 uint32_t receive(Queue *q);
 void signal_events(Events *e, uint32_t bits);
 uint32_t wait_any(Events *e, uint32_t mask);
+/* Consume matching bits or return zero on timeout. Zero ticks polls once. */
+uint32_t wait_any_for(Events *e, uint32_t mask, uint32_t timeout);
 void arm_timer(Timer *timer, Events *e, uint32_t bits, uint32_t after, uint32_t period);
 void cancel_timer(Timer *timer);
 void print(const char *s);

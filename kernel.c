@@ -82,7 +82,10 @@ uint32_t now(void) { return ticks; }
 
 static void wake_all(void *object) {
     for (unsigned i = 0; i < count; ++i)
-        if (tasks[i].blocked == object) tasks[i].blocked = 0;
+        if (tasks[i].blocked == object) {
+            tasks[i].blocked = 0;
+            tasks[i].sleeping = 0;
+        }
 }
 
 #ifdef TRACE
@@ -125,8 +128,10 @@ void tick(void) {
         else timers[i] = 0;
     }
     for (unsigned i = 0; i < count; ++i)
-        if (tasks[i].sleeping && tasks[i].wake == ticks)
+        if (tasks[i].sleeping && tasks[i].wake == ticks) {
             tasks[i].sleeping = 0;
+            tasks[i].blocked = 0;
+        }
     REG(0xe000ed04) = 1u << 28;
 }
 
@@ -271,13 +276,34 @@ void signal_events(Events *e, uint32_t bits) {
     dispatch();
 }
 
-uint32_t wait_any(Events *e, uint32_t mask) {
+static uint32_t wait_events(Events *e, uint32_t mask, int timed, uint32_t timeout) {
     enter();
-    while (!(e->bits & mask)) block(e);
+    uint32_t start_tick = ticks;
+    while (!(e->bits & mask)) {
+        if (timed) {
+            if (!timeout) break;
+            /* Unrelated bits can wake us. Keep the original deadline. */
+            current->wake = start_tick + timeout;
+            current->sleeping = 1;
+        }
+        block(e);
+        if (timed && ticks - start_tick >= timeout) {
+            leave();
+            return 0;
+        }
+    }
     uint32_t value = e->bits & mask;
     e->bits &= ~value;
     leave();
     return value;
+}
+
+uint32_t wait_any(Events *e, uint32_t mask) {
+    return wait_events(e, mask, 0, 0);
+}
+
+uint32_t wait_any_for(Events *e, uint32_t mask, uint32_t timeout) {
+    return wait_events(e, mask, 1, timeout);
 }
 
 void arm_timer(Timer *timer, Events *e, uint32_t bits, uint32_t after, uint32_t period) {
