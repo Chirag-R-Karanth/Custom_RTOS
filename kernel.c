@@ -225,17 +225,32 @@ _Noreturn void task_exit(void) {
 }
 
 /* Recheck the condition after wakeup, under the same interrupt mask. */
-static void block(void *object) {
+/* A null timeout waits indefinitely. Reuse the start tick across retries. */
+static int block(void *object, uint32_t start_tick, const uint32_t *timeout) {
+    if (timeout) {
+        if (!*timeout) return 0;
+        current->wake = start_tick + *timeout;
+        current->sleeping = 1;
+    }
     current->blocked = object;
     dispatch();
     enter();
+    return !timeout || ticks - start_tick < *timeout;
 }
 
-void take(Semaphore *s) {
+static int take_impl(Semaphore *s, const uint32_t *timeout) {
     enter();
-    while (!s->count) block(s);
+    uint32_t start_tick = ticks;
+    while (!s->count)
+        if (!block(s, start_tick, timeout)) { leave(); return 0; }
     --s->count;
     leave();
+    return 1;
+}
+
+void take(Semaphore *s) { take_impl(s, 0); }
+int take_for(Semaphore *s, uint32_t timeout) {
+    return take_impl(s, &timeout);
 }
 
 int give(Semaphore *s) {
@@ -250,22 +265,42 @@ int give(Semaphore *s) {
     return 1;
 }
 
-void send(Queue *q, uint32_t value) {
+static int send_impl(Queue *q, uint32_t value, const uint32_t *timeout) {
     enter();
-    while (q->used == 8) block(q);
+    uint32_t start_tick = ticks;
+    while (q->used == 8)
+        if (!block(q, start_tick, timeout)) { leave(); return 0; }
     q->data[(q->head + q->used++) % 8] = value;
     wake_all(q);
     dispatch();
+    return 1;
 }
 
-uint32_t receive(Queue *q) {
+void send(Queue *q, uint32_t value) { send_impl(q, value, 0); }
+int send_for(Queue *q, uint32_t value, uint32_t timeout) {
+    return send_impl(q, value, &timeout);
+}
+
+static int receive_impl(Queue *q, uint32_t *out, const uint32_t *timeout) {
     enter();
-    while (!q->used) block(q);
-    uint32_t value = q->data[q->head];
+    uint32_t start_tick = ticks;
+    while (!q->used)
+        if (!block(q, start_tick, timeout)) { leave(); return 0; }
+    *out = q->data[q->head];
     q->head = (q->head + 1) % 8;
     --q->used;
     wake_all(q);
     dispatch();
+    return 1;
+}
+
+int receive_for(Queue *q, uint32_t *out, uint32_t timeout) {
+    return receive_impl(q, out, &timeout);
+}
+
+uint32_t receive(Queue *q) {
+    uint32_t value;
+    receive_impl(q, &value, 0);
     return value;
 }
 
@@ -276,18 +311,11 @@ void signal_events(Events *e, uint32_t bits) {
     dispatch();
 }
 
-static uint32_t wait_events(Events *e, uint32_t mask, int timed, uint32_t timeout) {
+static uint32_t wait_events(Events *e, uint32_t mask, const uint32_t *timeout) {
     enter();
     uint32_t start_tick = ticks;
     while (!(e->bits & mask)) {
-        if (timed) {
-            if (!timeout) break;
-            /* Unrelated bits can wake us. Keep the original deadline. */
-            current->wake = start_tick + timeout;
-            current->sleeping = 1;
-        }
-        block(e);
-        if (timed && ticks - start_tick >= timeout) {
+        if (!block(e, start_tick, timeout)) {
             leave();
             return 0;
         }
@@ -299,11 +327,11 @@ static uint32_t wait_events(Events *e, uint32_t mask, int timed, uint32_t timeou
 }
 
 uint32_t wait_any(Events *e, uint32_t mask) {
-    return wait_events(e, mask, 0, 0);
+    return wait_events(e, mask, 0);
 }
 
 uint32_t wait_any_for(Events *e, uint32_t mask, uint32_t timeout) {
-    return wait_events(e, mask, 1, timeout);
+    return wait_events(e, mask, &timeout);
 }
 
 void arm_timer(Timer *timer, Events *e, uint32_t bits, uint32_t after, uint32_t period) {

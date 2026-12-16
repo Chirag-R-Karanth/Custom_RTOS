@@ -61,7 +61,37 @@ static void producer(void) {
     signal_events(&events, 1);
 }
 
+static void timed_worker(void) {
+    delay(1);
+    if (receive(&queue) != 0) fault();
+    give(&gate);
+    send(&queue, 42);
+}
+
+static void check_timed_ipc(void) {
+    uint32_t value = 99;
+    if (take_for(&gate, 0) || receive_for(&queue, &value, 0)) fault();
+    /* A tick can arrive between reading the clock and entering the API. */
+    uint32_t before = now();
+    if (take_for(&gate, 2) || now() - before < 2) fault();
+    before = now();
+    if (receive_for(&queue, &value, 2) || value != 99 || now() - before < 2) fault();
+    for (unsigned i = 0; i < 8; ++i)
+        if (!send_for(&queue, i, 0)) fault();
+    if (send_for(&queue, 9, 0)) fault();
+    before = now();
+    if (send_for(&queue, 9, 2) || now() - before < 2) fault();
+    create(timed_worker, 2);
+    if (!send_for(&queue, 8, 5) || !take_for(&gate, 5)) fault();
+    for (unsigned i = 1; i <= 8; ++i)
+        if (!receive_for(&queue, &value, 0) || value != i) fault();
+    if (!receive_for(&queue, &value, 5) || value != 42) fault();
+    delay(2);
+    print("PASS timed IPC\r\n");
+}
+
 static void check_ipc(void) {
+    check_timed_ipc();
     Semaphore slots = {0, 2};
     if (!give(&slots) || !give(&slots) || give(&slots)) fault();
     take(&slots);
@@ -87,7 +117,9 @@ static void check_ipc(void) {
     if (wait_any_for(&events, 1, 0)) fault();
     arm_timer(&timer, &events, 2, 2, 0);
     uint32_t before = now();
-    if (wait_any_for(&events, 1, 5) || now() - before != 5) fault();
+    if (wait_any_for(&events, 1, 5)) fault();
+    uint32_t elapsed = now() - before;
+    if (elapsed < 5 || elapsed > 6) fault();
     if (wait_any_for(&events, 2, 0) != 2) fault();
     arm_timer(&timer, &events, 1, 2, 0);
     if (wait_any_for(&events, 1, 5) != 1 || wait_any_for(&events, 1, 0)) fault();

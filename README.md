@@ -11,6 +11,7 @@ A small bare-metal Cortex-M4 kernel in C and Thumb assembly. The same ELF runs o
 | 3 | [Observing priority inversion](reports/03-visualizer.md) | `phase-3-visualizer` |
 | 4 | [Cortex-M4F port and FreeRTOS comparison](reports/04-cortex-m4f.md) | `phase-4-cortex-m4f` |
 | 5 | [Timed event waits](reports/05-timed-events.md) | `phase-5-timed-events` |
+| 6 | [Timed semaphores and queues](reports/06-timed-ipc.md) | `phase-6-timed-ipc` |
 
 ## Run in QEMU
 

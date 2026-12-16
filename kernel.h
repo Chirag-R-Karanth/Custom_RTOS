@@ -22,6 +22,11 @@ typedef struct { uint32_t bits; } Events;
 typedef struct { Events *target; uint32_t bits, due, period; } Timer;
 
 void take(Semaphore *s);
+/* Return 1 on success or 0 on timeout. Zero ticks polls once.
+   receive_for requires writable storage and leaves it unchanged on timeout. */
+int take_for(Semaphore *s, uint32_t timeout);
+int send_for(Queue *q, uint32_t value, uint32_t timeout);
+int receive_for(Queue *q, uint32_t *out, uint32_t timeout);
 int give(Semaphore *s);
 void send(Queue *q, uint32_t value);
 uint32_t receive(Queue *q);
